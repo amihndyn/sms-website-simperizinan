@@ -1,0 +1,1089 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Hardened Primitives
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptNum(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'amihndyn@gmail.com';
+    }
+
+    function hasRoleDoc() {
+      return exists(/databases/$(database)/documents/roles/$(request.auth.uid));
+    }
+
+    function roleDoc() {
+      return get(/databases/$(database)/documents/roles/$(request.auth.uid)).data;
+    }
+
+    function isActiveRole() {
+      return isBootstrappedAdmin() || (isVerified() && hasRoleDoc() && roleDoc().isActive == true);
+    }
+
+    function userRole() {
+      return isBootstrappedAdmin() ? 'super_admin' : (hasRoleDoc() ? roleDoc().role : 'none');
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin() || (isActiveRole() && userRole() == 'super_admin');
+    }
+
+    function isKepalaAsrama() {
+      return isActiveRole() && userRole() == 'kepala_asrama';
+    }
+
+    function isPengurus() {
+      return isActiveRole() && userRole() == 'pengurus';
+    }
+
+    function isPetugasGerbang() {
+      return isActiveRole() && userRole() == 'petugas_gerbang';
+    }
+
+    function isSantri() {
+      return isActiveRole() && userRole() == 'santri';
+    }
+
+    function isOrangTua() {
+      return isActiveRole() && userRole() == 'orang_tua';
+    }
+
+    function isStaff() {
+      return isSuperAdmin() || isKepalaAsrama() || isPengurus() || isPetugasGerbang();
+    }
+
+    function isManager() {
+      return isSuperAdmin() || isKepalaAsrama();
+    }
+
+    function isValidRoleValue(r) {
+      return r in ['super_admin', 'kepala_asrama', 'pengurus', 'petugas_gerbang', 'santri', 'orang_tua'];
+    }
+
+    function isValidLeaveStatus(s) {
+      return s in [
+        'draft',
+        'menunggu_pengurus',
+        'menunggu_orang_tua',
+        'menunggu_kepala_asrama',
+        'disetujui',
+        'ditolak',
+        'perlu_revisi',
+        'dibatalkan'
+      ];
+    }
+
+    function isValidGateStatus(s) {
+      return s in [
+        'belum_keluar',
+        'sedang_keluar',
+        'sudah_kembali',
+        'terlambat_kembali',
+        'perlu_tindak_lanjut'
+      ];
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidUserProfile(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'email', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'isActive', 'mustChangePassword', 'phone', 'studentId', 'parentId', 'employeeId', 'createdAt', 'updatedAt'])
+        && isValidId(d.uid)
+        && isStr(d.displayName, 2, 120)
+        && isStr(d.email, 3, 160)
+        && isValidRoleValue(d.role)
+        && d.isActive is bool
+        && isOptBool(d, 'mustChangePassword')
+        && isOptStr(d, 'phone', 32)
+        && isOptStr(d, 'studentId', 128)
+        && isOptStr(d, 'parentId', 128)
+        && isOptStr(d, 'employeeId', 128)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidRoleGrant(d) {
+      return d.keys().hasAll(['uid', 'role', 'isActive', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'role', 'isActive', 'studentId', 'parentId', 'updatedAt'])
+        && isValidId(d.uid)
+        && isValidRoleValue(d.role)
+        && d.isActive is bool
+        && isOptStr(d, 'studentId', 128)
+        && isOptStr(d, 'parentId', 128)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDormitory(d) {
+      return d.keys().hasAll(['id', 'code', 'name', 'gender', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'code', 'name', 'gender', 'headUid', 'headName', 'capacity', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && isStr(d.code, 1, 24)
+        && isStr(d.name, 1, 100)
+        && d.gender in ['putra', 'putri']
+        && isOptStr(d, 'headUid', 128)
+        && isOptStr(d, 'headName', 120)
+        && isOptNum(d, 'capacity', 0, 5000)
+        && d.status in ['aktif', 'nonaktif']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidRoom(d) {
+      return d.keys().hasAll(['id', 'dormitoryId', 'dormitoryName', 'roomNumber', 'capacity', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'dormitoryId', 'dormitoryName', 'buildingName', 'roomNumber', 'capacity', 'musyrifUid', 'musyrifName', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && isValidId(d.dormitoryId)
+        && isStr(d.dormitoryName, 1, 100)
+        && isOptStr(d, 'buildingName', 100)
+        && isStr(d.roomNumber, 1, 32)
+        && d.capacity is number && d.capacity >= 1 && d.capacity <= 500
+        && isOptStr(d, 'musyrifUid', 128)
+        && isOptStr(d, 'musyrifName', 120)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidStudent(d) {
+      return d.keys().hasAll(['id', 'nis', 'fullName', 'gender', 'gradeLevel', 'dormitoryId', 'dormitoryName', 'roomId', 'roomName', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'nis', 'fullName', 'gender', 'gradeLevel', 'entryYear',
+          'dormitoryId', 'dormitoryName', 'roomId', 'roomName',
+          'parentName', 'parentWhatsapp', 'parentUid', 'userUid',
+          'assignedMusyrifUid', 'assignedMusyrifName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.id)
+        && isStr(d.nis, 1, 40)
+        && isStr(d.fullName, 1, 120)
+        && d.gender in ['putra', 'putri']
+        && isStr(d.gradeLevel, 1, 60)
+        && isOptStr(d, 'entryYear', 10)
+        && isValidId(d.dormitoryId)
+        && isStr(d.dormitoryName, 1, 100)
+        && isValidId(d.roomId)
+        && isStr(d.roomName, 1, 60)
+        && isOptStr(d, 'parentName', 120)
+        && isOptStr(d, 'parentWhatsapp', 32)
+        && isOptStr(d, 'parentUid', 128)
+        && isOptStr(d, 'userUid', 128)
+        && isOptStr(d, 'assignedMusyrifUid', 128)
+        && isOptStr(d, 'assignedMusyrifName', 120)
+        && d.status in ['aktif', 'di_luar', 'arsip']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidParent(d) {
+      return d.keys().hasAll(['id', 'fullName', 'whatsapp', 'email', 'isVerified', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'fullName', 'whatsapp', 'email', 'address', 'userUid', 'isVerified', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && isStr(d.fullName, 2, 120)
+        && isStr(d.whatsapp, 6, 32)
+        && isStr(d.email, 3, 160)
+        && isOptStr(d, 'address', 300)
+        && isOptStr(d, 'userUid', 128)
+        && d.isVerified is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(d) {
+      return d.keys().hasAll(['id', 'fullName', 'position', 'role', 'email', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'nip', 'fullName', 'position', 'role', 'whatsapp', 'email', 'userUid', 'dormitoryName', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && isOptStr(d, 'nip', 40)
+        && isStr(d.fullName, 2, 120)
+        && isStr(d.position, 2, 80)
+        && d.role in ['super_admin', 'kepala_asrama', 'pengurus', 'petugas_gerbang']
+        && isOptStr(d, 'whatsapp', 32)
+        && isStr(d.email, 3, 160)
+        && isOptStr(d, 'userUid', 128)
+        && isOptStr(d, 'dormitoryName', 120)
+        && d.status in ['aktif', 'nonaktif']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidParentStudentRelation(d) {
+      return d.keys().hasAll(['id', 'parentUid', 'studentId', 'relationship', 'isVerified', 'createdAt'])
+        && d.keys().hasOnly(['id', 'parentUid', 'parentName', 'studentId', 'studentName', 'relationship', 'isVerified', 'createdAt'])
+        && isValidId(d.id)
+        && isValidId(d.parentUid)
+        && isOptStr(d, 'parentName', 120)
+        && isValidId(d.studentId)
+        && isOptStr(d, 'studentName', 120)
+        && isStr(d.relationship, 2, 40)
+        && d.isVerified is bool
+        && d.createdAt is timestamp;
+    }
+
+    function isValidLeaveCategory(d) {
+      return d.keys().hasAll(['id', 'code', 'name', 'maxDurationHours', 'requiresDocument', 'requiresParentApproval', 'requiresMudirApproval', 'requiresEscort', 'isActive', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'code', 'name', 'description', 'maxDurationHours', 'requiresDocument', 'requiresParentApproval', 'requiresMudirApproval', 'requiresEscort', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && isStr(d.code, 2, 32)
+        && isStr(d.name, 2, 100)
+        && isOptStr(d, 'description', 300)
+        && d.maxDurationHours is number && d.maxDurationHours >= 1 && d.maxDurationHours <= 2160
+        && d.requiresDocument is bool
+        && d.requiresParentApproval is bool
+        && d.requiresMudirApproval is bool
+        && d.requiresEscort is bool
+        && d.isActive is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidLeaveRequest(d) {
+      return d.keys().hasAll([
+          'id', 'permissionNumber', 'studentId', 'studentUid', 'studentName', 'studentNis',
+          'dormitoryId', 'dormitoryName', 'categoryId', 'categoryName',
+          'reason', 'destination', 'plannedExitAt', 'plannedReturnAt', 'originalReturnAt',
+          'status', 'gateStatus', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'id', 'permissionNumber', 'studentId', 'studentUid', 'studentName', 'studentNis', 'studentGrade',
+          'dormitoryId', 'dormitoryName', 'roomId', 'roomName',
+          'musyrifUid', 'musyrifName', 'parentUid', 'parentName',
+          'categoryId', 'categoryCode', 'categoryName',
+          'reason', 'destination', 'destinationAddress', 'medicalComplaint', 'healthFacility',
+          'plannedExitAt', 'plannedReturnAt', 'originalReturnAt',
+          'escortName', 'escortRelation', 'escortPhone', 'notes',
+          'attachmentName', 'attachmentUrl',
+          'requiresParentApproval', 'requiresMudirApproval',
+          'status', 'gateStatus', 'rejectionReason', 'qrToken',
+          'actualExitAt', 'actualReturnAt', 'exitOfficerUid', 'exitOfficerName',
+          'returnOfficerUid', 'returnOfficerName', 'lateMinutes',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.id)
+        && d.permissionNumber is string && d.permissionNumber.size() >= 4 && d.permissionNumber.size() <= 64
+        && isValidId(d.studentId)
+        && d.studentUid is string && d.studentUid.size() >= 1 && d.studentUid.size() <= 128
+        && d.studentName is string && d.studentName.size() >= 1 && d.studentName.size() <= 120
+        && d.studentNis is string && d.studentNis.size() >= 1 && d.studentNis.size() <= 40
+        && (!('studentGrade' in d) || (d.studentGrade is string && d.studentGrade.size() <= 60))
+        && isValidId(d.dormitoryId)
+        && d.dormitoryName is string && d.dormitoryName.size() >= 1 && d.dormitoryName.size() <= 100
+        && (!('roomId' in d) || (d.roomId is string && d.roomId.size() <= 128))
+        && (!('roomName' in d) || (d.roomName is string && d.roomName.size() <= 60))
+        && (!('musyrifUid' in d) || (d.musyrifUid is string && d.musyrifUid.size() <= 128))
+        && (!('musyrifName' in d) || (d.musyrifName is string && d.musyrifName.size() <= 120))
+        && (!('parentUid' in d) || (d.parentUid is string && d.parentUid.size() <= 128))
+        && (!('parentName' in d) || (d.parentName is string && d.parentName.size() <= 120))
+        && isValidId(d.categoryId)
+        && (!('categoryCode' in d) || (d.categoryCode is string && d.categoryCode.size() <= 32))
+        && d.categoryName is string && d.categoryName.size() >= 1 && d.categoryName.size() <= 100
+        && d.reason is string && d.reason.size() >= 1 && d.reason.size() <= 500
+        && d.destination is string && d.destination.size() >= 1 && d.destination.size() <= 160
+        && (!('destinationAddress' in d) || (d.destinationAddress is string && d.destinationAddress.size() <= 300))
+        && (!('medicalComplaint' in d) || (d.medicalComplaint is string && d.medicalComplaint.size() <= 300))
+        && (!('healthFacility' in d) || (d.healthFacility is string && d.healthFacility.size() <= 160))
+        && d.plannedExitAt is string && d.plannedExitAt.size() >= 8 && d.plannedExitAt.size() <= 40
+        && d.plannedReturnAt is string && d.plannedReturnAt.size() >= 8 && d.plannedReturnAt.size() <= 40
+        && d.originalReturnAt is string && d.originalReturnAt.size() >= 8 && d.originalReturnAt.size() <= 40
+        && (!('escortName' in d) || (d.escortName is string && d.escortName.size() <= 120))
+        && (!('escortRelation' in d) || (d.escortRelation is string && d.escortRelation.size() <= 60))
+        && (!('escortPhone' in d) || (d.escortPhone is string && d.escortPhone.size() <= 32))
+        && (!('notes' in d) || (d.notes is string && d.notes.size() <= 500))
+        && (!('attachmentName' in d) || (d.attachmentName is string && d.attachmentName.size() <= 180))
+        && (!('attachmentUrl' in d) || (d.attachmentUrl is string && d.attachmentUrl.size() <= 2000))
+        && (!('requiresParentApproval' in d) || d.requiresParentApproval is bool)
+        && (!('requiresMudirApproval' in d) || d.requiresMudirApproval is bool)
+        && isValidLeaveStatus(d.status)
+        && isValidGateStatus(d.gateStatus)
+        && (!('rejectionReason' in d) || (d.rejectionReason is string && d.rejectionReason.size() <= 400))
+        && (!('qrToken' in d) || (d.qrToken is string && d.qrToken.size() <= 96))
+        && (!('actualExitAt' in d) || (d.actualExitAt is string && d.actualExitAt.size() <= 40))
+        && (!('actualReturnAt' in d) || (d.actualReturnAt is string && d.actualReturnAt.size() <= 40))
+        && (!('exitOfficerUid' in d) || (d.exitOfficerUid is string && d.exitOfficerUid.size() <= 128))
+        && (!('exitOfficerName' in d) || (d.exitOfficerName is string && d.exitOfficerName.size() <= 120))
+        && (!('returnOfficerUid' in d) || (d.returnOfficerUid is string && d.returnOfficerUid.size() <= 128))
+        && (!('returnOfficerName' in d) || (d.returnOfficerName is string && d.returnOfficerName.size() <= 120))
+        && (!('lateMinutes' in d) || (d.lateMinutes is number && d.lateMinutes >= 0 && d.lateMinutes <= 525600))
+        && isValidId(d.createdByUid)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidLeaveApproval(d) {
+      return d.keys().hasAll(['id', 'requestId', 'stage', 'approverUid', 'approverName', 'approverRole', 'decision', 'decidedAt'])
+        && d.keys().hasOnly(['id', 'requestId', 'permissionNumber', 'studentUid', 'parentUid', 'musyrifUid', 'stage', 'approverUid', 'approverName', 'approverRole', 'decision', 'notes', 'decidedAt'])
+        && isValidId(d.id)
+        && isValidId(d.requestId)
+        && isOptStr(d, 'permissionNumber', 64)
+        && isOptStr(d, 'studentUid', 128)
+        && isOptStr(d, 'parentUid', 128)
+        && isOptStr(d, 'musyrifUid', 128)
+        && d.stage in ['pengurus', 'orang_tua', 'kepala_asrama', 'super_admin']
+        && isValidId(d.approverUid)
+        && isStr(d.approverName, 1, 120)
+        && isStr(d.approverRole, 1, 40)
+        && d.decision in ['setuju', 'tolak', 'revisi']
+        && isOptStr(d, 'notes', 400)
+        && d.decidedAt is timestamp;
+    }
+
+    function isValidLeaveStatusHistory(d) {
+      return d.keys().hasAll(['id', 'requestId', 'toStatus', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+        && d.keys().hasOnly(['id', 'requestId', 'permissionNumber', 'studentUid', 'parentUid', 'musyrifUid', 'fromStatus', 'toStatus', 'actorUid', 'actorName', 'actorRole', 'note', 'createdAt'])
+        && isValidId(d.id)
+        && isValidId(d.requestId)
+        && isOptStr(d, 'permissionNumber', 64)
+        && isOptStr(d, 'studentUid', 128)
+        && isOptStr(d, 'parentUid', 128)
+        && isOptStr(d, 'musyrifUid', 128)
+        && isOptStr(d, 'fromStatus', 40)
+        && isStr(d.toStatus, 2, 40)
+        && isValidId(d.actorUid)
+        && isStr(d.actorName, 1, 120)
+        && isStr(d.actorRole, 1, 40)
+        && isOptStr(d, 'note', 400)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidLeaveExtension(d) {
+      return d.keys().hasAll(['id', 'requestId', 'permissionNumber', 'studentId', 'studentName', 'previousReturnAt', 'requestedReturnAt', 'reason', 'requestedByUid', 'status', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly([
+          'id', 'requestId', 'permissionNumber', 'studentId', 'studentUid', 'studentName',
+          'parentUid', 'musyrifUid', 'previousReturnAt', 'requestedReturnAt', 'reason',
+          'requestedByUid', 'requestedByName', 'status', 'reviewedByUid', 'reviewedByName', 'reviewNote',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.id)
+        && isValidId(d.requestId)
+        && isStr(d.permissionNumber, 4, 64)
+        && isValidId(d.studentId)
+        && isOptStr(d, 'studentUid', 128)
+        && isStr(d.studentName, 1, 120)
+        && isOptStr(d, 'parentUid', 128)
+        && isOptStr(d, 'musyrifUid', 128)
+        && isStr(d.previousReturnAt, 8, 40)
+        && isStr(d.requestedReturnAt, 8, 40)
+        && isStr(d.reason, 4, 400)
+        && isValidId(d.requestedByUid)
+        && isOptStr(d, 'requestedByName', 120)
+        && d.status in ['menunggu', 'disetujui', 'ditolak']
+        && isOptStr(d, 'reviewedByUid', 128)
+        && isOptStr(d, 'reviewedByName', 120)
+        && isOptStr(d, 'reviewNote', 400)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidQrToken(d) {
+      return d.keys().hasAll(['token', 'requestId', 'permissionNumber', 'studentName', 'dormitoryName', 'categoryName', 'destination', 'plannedExitAt', 'plannedReturnAt', 'status', 'gateStatus', 'usedForCheckout', 'usedForCheckin', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['token', 'requestId', 'permissionNumber', 'studentName', 'studentNis', 'dormitoryName', 'roomName', 'categoryName', 'destination', 'escortName', 'plannedExitAt', 'plannedReturnAt', 'status', 'gateStatus', 'usedForCheckout', 'usedForCheckin', 'createdAt', 'updatedAt'])
+        && isValidId(d.token) && d.token.size() >= 16
+        && isValidId(d.requestId)
+        && isStr(d.permissionNumber, 4, 64)
+        && isStr(d.studentName, 1, 120)
+        && isOptStr(d, 'studentNis', 40)
+        && isStr(d.dormitoryName, 1, 100)
+        && isOptStr(d, 'roomName', 60)
+        && isStr(d.categoryName, 2, 100)
+        && isStr(d.destination, 2, 160)
+        && isOptStr(d, 'escortName', 120)
+        && isStr(d.plannedExitAt, 8, 40)
+        && isStr(d.plannedReturnAt, 8, 40)
+        && isStr(d.status, 2, 40)
+        && isStr(d.gateStatus, 2, 40)
+        && d.usedForCheckout is bool
+        && d.usedForCheckin is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDepartureRecord(d) {
+      return d.keys().hasAll(['id', 'requestId', 'permissionNumber', 'studentId', 'studentName', 'officerUid', 'officerName', 'verifiedIdentity', 'departedAt'])
+        && d.keys().hasOnly(['id', 'requestId', 'permissionNumber', 'studentId', 'studentName', 'dormitoryName', 'escortName', 'officerUid', 'officerName', 'verifiedIdentity', 'verifiedEscort', 'note', 'departedAt'])
+        && isValidId(d.id)
+        && isValidId(d.requestId)
+        && isStr(d.permissionNumber, 4, 64)
+        && isValidId(d.studentId)
+        && isStr(d.studentName, 1, 120)
+        && isOptStr(d, 'dormitoryName', 100)
+        && isOptStr(d, 'escortName', 120)
+        && isValidId(d.officerUid)
+        && isStr(d.officerName, 2, 120)
+        && d.verifiedIdentity is bool
+        && isOptBool(d, 'verifiedEscort')
+        && isOptStr(d, 'note', 300)
+        && d.departedAt is timestamp;
+    }
+
+    function isValidReturnRecord(d) {
+      return d.keys().hasAll(['id', 'requestId', 'permissionNumber', 'studentId', 'studentName', 'officerUid', 'officerName', 'plannedReturnAt', 'returnedAt', 'lateMinutes'])
+        && d.keys().hasOnly(['id', 'requestId', 'permissionNumber', 'studentId', 'studentName', 'dormitoryName', 'officerUid', 'officerName', 'plannedReturnAt', 'returnedAt', 'lateMinutes', 'note'])
+        && isValidId(d.id)
+        && isValidId(d.requestId)
+        && isStr(d.permissionNumber, 4, 64)
+        && isValidId(d.studentId)
+        && isStr(d.studentName, 1, 120)
+        && isOptStr(d, 'dormitoryName', 100)
+        && isValidId(d.officerUid)
+        && isStr(d.officerName, 2, 120)
+        && isStr(d.plannedReturnAt, 8, 40)
+        && d.returnedAt is timestamp
+        && d.lateMinutes is number && d.lateMinutes >= 0 && d.lateMinutes <= 525600
+        && isOptStr(d, 'note', 300);
+    }
+
+    function isValidGateVerificationLog(d) {
+      return d.keys().hasAll(['id', 'token', 'action', 'result', 'officerUid', 'officerName', 'createdAt'])
+        && d.keys().hasOnly(['id', 'token', 'permissionNumber', 'action', 'result', 'reason', 'officerUid', 'officerName', 'createdAt'])
+        && isValidId(d.id)
+        && isStr(d.token, 1, 96)
+        && isOptStr(d, 'permissionNumber', 64)
+        && d.action in ['verify', 'checkout', 'checkin']
+        && d.result in ['berhasil', 'ditolak']
+        && isOptStr(d, 'reason', 300)
+        && isValidId(d.officerUid)
+        && isStr(d.officerName, 2, 120)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidNotification(d) {
+      return d.keys().hasAll(['id', 'recipientUid', 'title', 'message', 'type', 'isRead', 'createdAt'])
+        && d.keys().hasOnly(['id', 'recipientUid', 'title', 'message', 'type', 'requestId', 'permissionNumber', 'isRead', 'createdAt'])
+        && isValidId(d.id)
+        && isValidId(d.recipientUid)
+        && isStr(d.title, 2, 140)
+        && isStr(d.message, 2, 400)
+        && isStr(d.type, 2, 40)
+        && isOptStr(d, 'requestId', 128)
+        && isOptStr(d, 'permissionNumber', 64)
+        && d.isRead is bool
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && d.keys().hasOnly(['id', 'actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && isValidId(d.id)
+        && isValidId(d.actorUid)
+        && isStr(d.actorName, 2, 120)
+        && isStr(d.actorRole, 2, 40)
+        && isStr(d.action, 2, 80)
+        && isStr(d.targetType, 2, 60)
+        && isStr(d.targetId, 1, 128)
+        && isStr(d.summary, 2, 400)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidSystemSetting(d) {
+      return d.keys().hasAll(['id', 'pesantrenName', 'timezone', 'defaultParentApproval', 'whatsappEnabled', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'pesantrenName', 'pesantrenAddress', 'pesantrenPhone', 'timezone', 'defaultParentApproval', 'whatsappEnabled', 'updatedByUid', 'updatedAt'])
+        && isValidId(d.id)
+        && isStr(d.pesantrenName, 2, 160)
+        && isOptStr(d, 'pesantrenAddress', 300)
+        && isOptStr(d, 'pesantrenPhone', 40)
+        && isStr(d.timezone, 3, 60)
+        && d.defaultParentApproval is bool
+        && d.whatsappEnabled is bool
+        && isOptStr(d, 'updatedByUid', 128)
+        && d.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Users & RBAC Roles (Strict Self-Escalation Protection)
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isManager());
+      allow list: if isManager() || (isPengurus() && existing().role == 'santri');
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (isBootstrappedAdmin() && request.auth.uid == uid && incoming().role == 'super_admin')
+        );
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'mustChangePassword', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    match /roles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isManager());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(uid)
+        && isValidRoleGrant(incoming())
+        && incoming().uid == uid
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+      allow update: if isValidId(uid)
+        && isValidRoleGrant(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // ------------------------------------------------------------------
+    // Master Data: Dormitories, Rooms, Students, Parents, Employees
+    // ------------------------------------------------------------------
+    match /dormitories/{dormitoryId} {
+      allow get: if isVerified() && isValidId(dormitoryId);
+      allow list: if isVerified();
+      allow create: if isSuperAdmin()
+        && isValidId(dormitoryId)
+        && isValidDormitory(incoming())
+        && incoming().id == dormitoryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(dormitoryId)
+        && isValidDormitory(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(dormitoryId);
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isVerified() && isValidId(roomId);
+      allow list: if isVerified();
+      allow create: if isSuperAdmin()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().id == roomId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(roomId);
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && (
+        isManager()
+        || isPetugasGerbang()
+        || (isPengurus() && existing().assignedMusyrifUid == request.auth.uid)
+        || (isSantri() && existing().userUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isManager()
+        || isPetugasGerbang()
+        || (isPengurus() && existing().assignedMusyrifUid == request.auth.uid)
+        || (isSantri() && existing().userUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid);
+      allow create: if isSuperAdmin()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().id == studentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            isPetugasGerbang()
+            && incoming().status in ['aktif', 'di_luar']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(studentId);
+    }
+
+    match /parents/{parentId} {
+      allow get: if isValidId(parentId) && (
+        isManager() || (isOrangTua() && existing().userUid == request.auth.uid)
+      );
+      allow list: if isManager() || (isOrangTua() && existing().userUid == request.auth.uid);
+      allow create: if isSuperAdmin()
+        && isValidId(parentId)
+        && isValidParent(incoming())
+        && incoming().id == parentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(parentId)
+        && isValidParent(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(parentId);
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && (
+        isManager() || (isStaff() && existing().userUid == request.auth.uid)
+      );
+      allow list: if isManager();
+      allow create: if isSuperAdmin()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().id == employeeId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(employeeId)
+        && isValidEmployee(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(employeeId);
+    }
+
+    match /parent_student_relations/{relationId} {
+      allow get: if isValidId(relationId) && (
+        isManager() || (isOrangTua() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isManager() || (isOrangTua() && existing().parentUid == request.auth.uid);
+      allow create: if isSuperAdmin()
+        && isValidId(relationId)
+        && isValidParentStudentRelation(incoming())
+        && incoming().id == relationId
+        && incoming().createdAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(relationId)
+        && isValidParentStudentRelation(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isSuperAdmin() && isValidId(relationId);
+    }
+
+    // ------------------------------------------------------------------
+    // Leave Categories
+    // ------------------------------------------------------------------
+    match /leave_categories/{categoryId} {
+      allow get: if isVerified() && isValidId(categoryId);
+      allow list: if isVerified();
+      allow create: if isSuperAdmin()
+        && isValidId(categoryId)
+        && isValidLeaveCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(categoryId)
+        && isValidLeaveCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(categoryId);
+    }
+
+    // ------------------------------------------------------------------
+    // Core Permission Requests
+    // ------------------------------------------------------------------
+    match /leave_requests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isManager()
+        || isPetugasGerbang()
+        || (isPengurus() && existing().musyrifUid == request.auth.uid)
+        || (isSantri() && existing().studentUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isManager()
+        || isPetugasGerbang()
+        || (isPengurus() && existing().musyrifUid == request.auth.uid)
+        || (isSantri() && existing().studentUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(requestId)
+        && isValidLeaveRequest(request.resource.data)
+        && request.resource.data.id == requestId
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.gateStatus == 'belum_keluar'
+        && request.resource.data.originalReturnAt == request.resource.data.plannedReturnAt
+        && !('actualExitAt' in request.resource.data)
+        && !('actualReturnAt' in request.resource.data)
+        && (
+          isSuperAdmin()
+          || (
+            isSantri()
+            && request.resource.data.studentUid == request.auth.uid
+            && request.resource.data.status in ['draft', 'menunggu_pengurus']
+            && !('qrToken' in request.resource.data)
+          )
+          || (
+            isOrangTua()
+            && request.resource.data.parentUid == request.auth.uid
+            && request.resource.data.status in ['draft', 'menunggu_pengurus']
+            && !('qrToken' in request.resource.data)
+          )
+          || (
+            isPengurus()
+            && request.resource.data.musyrifUid == request.auth.uid
+            && request.resource.data.status in ['draft', 'menunggu_pengurus', 'menunggu_orang_tua', 'menunggu_kepala_asrama']
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(requestId)
+        && isValidLeaveRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().studentId == existing().studentId
+        && incoming().studentUid == existing().studentUid
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().originalReturnAt == existing().originalReturnAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            isSantri()
+            && existing().studentUid == request.auth.uid
+            && existing().status in ['draft', 'perlu_revisi', 'menunggu_pengurus']
+            && (
+              (
+                incoming().status == 'dibatalkan'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
+              )
+              || (
+                existing().status in ['draft', 'perlu_revisi']
+                && incoming().status in ['draft', 'menunggu_pengurus']
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'categoryId', 'categoryCode', 'categoryName', 'reason', 'destination',
+                  'destinationAddress', 'medicalComplaint', 'healthFacility',
+                  'plannedExitAt', 'plannedReturnAt', 'escortName', 'escortRelation', 'escortPhone',
+                  'notes', 'attachmentName', 'attachmentUrl', 'status', 'updatedAt'
+                ])
+              )
+            )
+          )
+          || (
+            isPengurus()
+            && existing().musyrifUid == request.auth.uid
+            && existing().status == 'menunggu_pengurus'
+            && incoming().status in ['menunggu_orang_tua', 'menunggu_kepala_asrama', 'disetujui', 'ditolak', 'perlu_revisi']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'qrToken', 'notes', 'updatedAt'])
+          )
+          || (
+            isPengurus()
+            && existing().musyrifUid == request.auth.uid
+            && existing().status == 'disetujui'
+            && existing().gateStatus in ['sedang_keluar', 'terlambat_kembali']
+            && incoming().gateStatus in ['terlambat_kembali', 'perlu_tindak_lanjut']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gateStatus', 'notes', 'updatedAt'])
+          )
+          || (
+            isOrangTua()
+            && existing().parentUid == request.auth.uid
+            && existing().status == 'menunggu_orang_tua'
+            && incoming().status in ['menunggu_kepala_asrama', 'disetujui', 'ditolak']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'qrToken', 'notes', 'updatedAt'])
+          )
+          || (
+            isKepalaAsrama()
+            && (
+              (
+                existing().status in ['menunggu_pengurus', 'menunggu_kepala_asrama']
+                && incoming().status in ['menunggu_orang_tua', 'disetujui', 'ditolak', 'perlu_revisi']
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'qrToken', 'notes', 'updatedAt'])
+              )
+              || (
+                existing().status == 'disetujui'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['plannedReturnAt', 'gateStatus', 'notes', 'updatedAt'])
+              )
+            )
+          )
+          || (
+            isPetugasGerbang()
+            && existing().status == 'disetujui'
+            && (
+              (
+                existing().gateStatus == 'belum_keluar'
+                && incoming().gateStatus == 'sedang_keluar'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['gateStatus', 'actualExitAt', 'exitOfficerUid', 'exitOfficerName', 'notes', 'updatedAt'])
+                && incoming().exitOfficerUid == request.auth.uid
+              )
+              || (
+                existing().gateStatus in ['sedang_keluar', 'terlambat_kembali', 'perlu_tindak_lanjut']
+                && incoming().gateStatus == 'sudah_kembali'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['gateStatus', 'actualReturnAt', 'returnOfficerUid', 'returnOfficerName', 'lateMinutes', 'notes', 'updatedAt'])
+                && incoming().returnOfficerUid == request.auth.uid
+              )
+              || (
+                existing().gateStatus == 'sedang_keluar'
+                && incoming().gateStatus in ['terlambat_kembali', 'perlu_tindak_lanjut']
+                && incoming().diff(existing()).affectedKeys().hasOnly(['gateStatus', 'notes', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(requestId);
+    }
+
+    // ------------------------------------------------------------------
+    // Approval Records, Status Histories & Extensions (Scoped Reads)
+    // ------------------------------------------------------------------
+    match /leave_approvals/{approvalId} {
+      allow get: if isValidId(approvalId) && (
+        isManager()
+        || isPetugasGerbang()
+        || (isPengurus() && existing().musyrifUid == request.auth.uid)
+        || (isSantri() && existing().studentUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isManager()
+        || isPetugasGerbang()
+        || (isPengurus() && existing().musyrifUid == request.auth.uid)
+        || (isSantri() && existing().studentUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(approvalId)
+        && isValidLeaveApproval(incoming())
+        && incoming().id == approvalId
+        && incoming().approverUid == request.auth.uid
+        && incoming().decidedAt == request.time
+        && (isSuperAdmin() || isKepalaAsrama() || isPengurus() || isOrangTua())
+        && existsAfter(/databases/$(database)/documents/leave_requests/$(incoming().requestId));
+      allow update, delete: if false;
+    }
+
+    match /leave_status_histories/{historyId} {
+      allow get: if isValidId(historyId) && (
+        isManager()
+        || isPetugasGerbang()
+        || (isPengurus() && existing().musyrifUid == request.auth.uid)
+        || (isSantri() && existing().studentUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isManager()
+        || isPetugasGerbang()
+        || (isPengurus() && existing().musyrifUid == request.auth.uid)
+        || (isSantri() && existing().studentUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(historyId)
+        && isValidLeaveStatusHistory(incoming())
+        && incoming().id == historyId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/leave_requests/$(incoming().requestId));
+      allow update, delete: if false;
+    }
+
+    match /leave_extensions/{extensionId} {
+      allow get: if isValidId(extensionId) && (
+        isManager()
+        || (isPengurus() && existing().musyrifUid == request.auth.uid)
+        || (isSantri() && existing().studentUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid)
+      );
+      allow list: if isManager()
+        || (isPengurus() && existing().musyrifUid == request.auth.uid)
+        || (isSantri() && existing().studentUid == request.auth.uid)
+        || (isOrangTua() && existing().parentUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(extensionId)
+        && isValidLeaveExtension(incoming())
+        && incoming().id == extensionId
+        && incoming().requestedByUid == request.auth.uid
+        && incoming().status == 'menunggu'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/leave_requests/$(incoming().requestId));
+      allow update: if isValidId(extensionId)
+        && isValidLeaveExtension(incoming())
+        && incoming().id == existing().id
+        && incoming().requestId == existing().requestId
+        && incoming().previousReturnAt == existing().previousReturnAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'menunggu'
+        && (isSuperAdmin() || isKepalaAsrama() || (isPengurus() && existing().musyrifUid == request.auth.uid))
+        && incoming().status in ['disetujui', 'ditolak']
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(extensionId);
+    }
+
+    // ------------------------------------------------------------------
+    // Non-PII QR Verification Tokens
+    // ------------------------------------------------------------------
+    match /qr_tokens/{token} {
+      allow get: if isVerified() && isValidId(token);
+      allow list: if isManager() || isPetugasGerbang();
+      allow create: if isVerified()
+        && isValidId(token)
+        && isValidQrToken(incoming())
+        && incoming().token == token
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isKepalaAsrama() || isPengurus() || isOrangTua())
+        && existsAfter(/databases/$(database)/documents/leave_requests/$(incoming().requestId));
+      allow update: if isVerified()
+        && isValidId(token)
+        && isValidQrToken(incoming())
+        && incoming().token == existing().token
+        && incoming().requestId == existing().requestId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isManager()
+          || (
+            isPetugasGerbang()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['gateStatus', 'usedForCheckout', 'usedForCheckin', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(token);
+    }
+
+    // ------------------------------------------------------------------
+    // Gate Records (Immutable Logs)
+    // ------------------------------------------------------------------
+    match /departure_records/{recordId} {
+      allow get: if isValidId(recordId) && isStaff();
+      allow list: if isStaff();
+      allow create: if (isPetugasGerbang() || isSuperAdmin())
+        && isValidId(recordId)
+        && isValidDepartureRecord(incoming())
+        && incoming().id == recordId
+        && incoming().officerUid == request.auth.uid
+        && incoming().departedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /return_records/{recordId} {
+      allow get: if isValidId(recordId) && isStaff();
+      allow list: if isStaff();
+      allow create: if (isPetugasGerbang() || isSuperAdmin())
+        && isValidId(recordId)
+        && isValidReturnRecord(incoming())
+        && incoming().id == recordId
+        && incoming().officerUid == request.auth.uid
+        && incoming().returnedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /gate_verification_logs/{logId} {
+      allow get: if isValidId(logId) && isStaff();
+      allow list: if isStaff();
+      allow create: if (isPetugasGerbang() || isSuperAdmin())
+        && isValidId(logId)
+        && isValidGateVerificationLog(incoming())
+        && incoming().id == logId
+        && incoming().officerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Notifications (Strictly Scoped to Recipient)
+    // ------------------------------------------------------------------
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isVerified() && (
+        existing().recipientUid == request.auth.uid || isSuperAdmin()
+      );
+      allow list: if isVerified() && (
+        existing().recipientUid == request.auth.uid || isSuperAdmin()
+      );
+      allow create: if isVerified()
+        && isValidId(notifId)
+        && isValidNotification(incoming())
+        && incoming().id == notifId
+        && incoming().createdAt == request.time;
+      allow update: if isVerified()
+        && isValidId(notifId)
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && existing().recipientUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isVerified() && isValidId(notifId) && (
+        existing().recipientUid == request.auth.uid || isSuperAdmin()
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Audit Logs & System Settings
+    // ------------------------------------------------------------------
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isManager();
+      allow list: if isManager();
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /system_settings/{settingId} {
+      allow get: if isVerified() && isValidId(settingId);
+      allow list: if isVerified();
+      allow create, update: if isSuperAdmin()
+        && isValidId(settingId)
+        && isValidSystemSetting(incoming())
+        && incoming().id == settingId
+        && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(settingId);
+    }
+  }
+}

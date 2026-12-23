@@ -1,0 +1,6 @@
+{
+  "name": "SIPESAN — Sistem Informasi Perizinan Santri",
+  "description": "Sistem informasi terintegrasi berbasis Firebase untuk mengelola pengajuan izin, persetujuan berlapis, konfirmasi orang tua, surat izin digital dengan QR Code, check-out/check-in gerbang, monitoring keterlambatan, dan laporan perizinan santri pesantren.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

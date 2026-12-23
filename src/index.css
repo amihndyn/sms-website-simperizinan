@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy: #243B64;
+  --color-navy-dark: #1B2D4D;
+  --color-navy-light: #355287;
+  --color-navy-soft: #EDF1F7;
+  --color-cream: #F5F0E6;
+  --color-cream-dark: #EAE2D3;
+  --color-gold: #C6A66B;
+  --color-gold-dark: #9B7E45;
+  --color-gold-soft: #F7F1E3;
+  --color-charcoal: #30343B;
+  --color-charcoal-muted: #5C6370;
+  --color-surface: #FFFFFF;
+  --color-secondary: #F2F3F5;
+  --color-crimson: #9B2C2C;
+  --color-crimson-soft: #FDF2F2;
+  --font-heading: "Montserrat", sans-serif;
+  --font-body: "Poppins", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-body);
+    color: var(--color-charcoal);
+    background-color: var(--color-cream);
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    text-wrap: balance;
+  }
+
+  button, a, select, input, textarea {
+    outline-color: #243B64;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D6D0C4;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #B8B0A0;
+}
+
+/* Official Print Styles for Surat Izin Digital & Reports */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  body {
+    background: #FFFFFF !important;
+    color: #30343B !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-letter {
+    display: block !important;
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
